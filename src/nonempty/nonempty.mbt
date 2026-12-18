@@ -42,10 +42,10 @@ pub extend NonEmpty with Debug::{to_repr}
 pub impl[T : Show] Show for NonEmpty[T] with fn output(self, logger) {
   logger.write_char('[')
   Show::output(self.head, logger)
-  for value in self.tail {
+  self.tail.each(value => {
     logger.write_string(", ")
     Show::output(value, logger)
-  }
+  })
   logger.write_char(']')
 }
 
@@ -62,12 +62,7 @@ pub extend NonEmpty with @copy.Copy::{copy}
 
 ///|
 pub impl[T : ToJson] ToJson for NonEmpty[T] with fn to_json(self) {
-  let items = Array(capacity=1 + self.tail.length())
-  items.push(ToJson::to_json(self.head))
-  for value in self.tail {
-    items.push(ToJson::to_json(value))
-  }
-  Json::array(items)
+  Json::array(self.map(ToJson::to_json).to_array())
 }
 
 ///|
@@ -79,19 +74,19 @@ pub impl[T : @json.FromJson] @json.FromJson for NonEmpty[T] with fn from_json(
   path,
 ) {
   match json {
-    Array(items) => {
-      guard !items.is_empty() else {
-        raise @json.JsonDecodeError(
-          (path, "NonEmpty::from_json: expected non-empty array"),
-        )
-      }
-      let head : T = @json.from_json(items[0], path=path.add_index(0))
-      let tail = Array(capacity=items.length() - 1)
-      for i in 1..<items.length() {
-        tail.push(@json.from_json(items[i], path=path.add_index(i)))
-      }
+    Array([first, .. rest]) => {
+      let head : T = @json.from_json(first, path=path.add_index(0))
+      let tail : Array[T] = rest
+        .to_owned()
+        .mapi((index, item) => {
+          @json.from_json(item, path=path.add_index(index + 1))
+        })
       { head, tail, }
     }
+    Array([]) =>
+      raise @json.JsonDecodeError(
+        (path, "NonEmpty::from_json: expected non-empty array"),
+      )
     _ =>
       raise @json.JsonDecodeError((path, "NonEmpty::from_json: expected array"))
   }
@@ -123,10 +118,9 @@ pub fn[T] NonEmpty::singleton(head : T) -> NonEmpty[T] {
 /// Creates a non-empty sequence from an array view, returning `None` if the
 /// view is empty.
 pub fn[T] NonEmpty::from_array(values : ArrayView[T]) -> NonEmpty[T]? {
-  if values.is_empty() {
-    None
-  } else {
-    Some({ head: values[0], tail: values[1:].to_owned(), })
+  match values {
+    [] => None
+    [head, .. rest] => Some({ head, tail: rest.to_owned(), })
   }
 }
 
@@ -134,18 +128,7 @@ pub fn[T] NonEmpty::from_array(values : ArrayView[T]) -> NonEmpty[T]? {
 /// Creates a non-empty sequence by collecting an iterator, returning `None` if
 /// the iterator yields no elements.
 pub fn[T] NonEmpty::from_iter(iter : Iter[T]) -> NonEmpty[T]? {
-  let mut head : T? = None
-  let tail : Array[T] = []
-  for value in iter {
-    match head {
-      None => head = Some(value)
-      Some(_) => tail.push(value)
-    }
-  }
-  match head {
-    Some(first) => Some({ head: first, tail, })
-    None => None
-  }
+  NonEmpty::from_array(iter.collect()[:])
 }
 
 ///|
@@ -313,29 +296,21 @@ pub fn[T] NonEmpty::reverse(self : NonEmpty[T]) -> Unit {
   if !self.tail.is_empty() {
     let old_head = self.head
     self.tail.rev_in_place()
-    self.head = self.tail[0]
-    let last = self.tail.length() - 1
-    for i in 0..<last {
-      self.tail[i] = self.tail[i + 1]
-    }
-    self.tail[last] = old_head
+    self.head = self.tail.remove(0)
+    self.tail.push(old_head)
   }
 }
 
 ///|
 /// Returns a new `NonEmpty` sequence with the elements in reverse order.
 pub fn[T] NonEmpty::rev(self : NonEmpty[T]) -> NonEmpty[T] {
-  if self.tail.is_empty() {
-    { head: self.head, tail: [], }
-  } else {
-    let tail_len = self.tail.length()
-    let new_head = self.tail[tail_len - 1]
-    let new_tail = Array(capacity=tail_len)
-    for i = tail_len - 2; i >= 0; i = i - 1 {
-      new_tail.push(self.tail[i])
+  match self.tail.rev() {
+    [] => { head: self.head, tail: [], }
+    [new_head, .. rest] => {
+      let new_tail = rest.to_owned()
+      new_tail.push(self.head)
+      { head: new_head, tail: new_tail, }
     }
-    new_tail.push(self.head)
-    { head: new_head, tail: new_tail, }
   }
 }
 
@@ -345,14 +320,15 @@ pub fn[T : Eq] NonEmpty::dedup(self : NonEmpty[T]) -> Unit {
   if self.tail.is_empty() {
     return
   }
-  let kept : Array[T] = []
-  let mut previous = self.head
-  for value in self.tail {
+  let (kept, _) = self.tail.fold(init=([], self.head), (state, value) => {
+    let (acc, previous) = state
     if value != previous {
-      kept.push(value)
-      previous = value
+      acc.push(value)
+      (acc, value)
+    } else {
+      (acc, previous)
     }
-  }
+  })
   self.tail.clear()
   self.tail.append(kept[:])
 }
@@ -366,9 +342,8 @@ pub fn[T : Compare] NonEmpty::sort(self : NonEmpty[T]) -> Unit {
   let all = self.to_array()
   all.sort()
   self.head = all[0]
-  for i in 1..<all.length() {
-    self.tail[i - 1] = all[i]
-  }
+  self.tail.clear()
+  self.tail.append(all[1:])
 }
 
 ///|
@@ -380,9 +355,8 @@ pub fn[T] NonEmpty::sort_by(self : NonEmpty[T], cmp : (T, T) -> Int32) -> Unit {
   let all = self.to_array()
   all.sort_by(cmp)
   self.head = all[0]
-  for i in 1..<all.length() {
-    self.tail[i - 1] = all[i]
-  }
+  self.tail.clear()
+  self.tail.append(all[1:])
 }
 
 ///|
@@ -403,11 +377,11 @@ pub fn[T, U] NonEmpty::flat_map(
 ) -> NonEmpty[U] raise? {
   let first = f(self.head)
   let tail = first.tail.copy()
-  for value in self.tail {
+  self.tail.each(value => {
     let next = f(value)
     tail.push(next.head)
     tail.append(next.tail[:])
-  }
+  })
   { head: first.head, tail, }
 }
 
@@ -417,16 +391,7 @@ pub fn[T, U] NonEmpty::zip(
   self : NonEmpty[T],
   other : NonEmpty[U],
 ) -> NonEmpty[(T, U)] {
-  let tail_len = if self.tail.length() < other.tail.length() {
-    self.tail.length()
-  } else {
-    other.tail.length()
-  }
-  let tail = Array(capacity=tail_len)
-  for i in 0..<tail_len {
-    tail.push((self.tail[i], other.tail[i]))
-  }
-  { head: (self.head, other.head), tail, }
+  { head: (self.head, other.head), tail: self.tail.zip(other.tail), }
 }
 
 ///|
@@ -451,16 +416,7 @@ pub fn[T] NonEmpty::filter(
   self : NonEmpty[T],
   predicate : (T) -> Bool raise?,
 ) -> Array[T] raise? {
-  let result : Array[T] = []
-  if predicate(self.head) {
-    result.push(self.head)
-  }
-  for value in self.tail {
-    if predicate(value) {
-      result.push(value)
-    }
-  }
-  result
+  self.to_array().filter(predicate)
 }
 
 ///|
@@ -470,11 +426,7 @@ pub fn[T, U] NonEmpty::fold(
   init~ : U,
   f : (U, T) -> U raise?,
 ) -> U raise? {
-  let mut acc = f(init, self.head)
-  for value in self.tail {
-    acc = f(acc, value)
-  }
-  acc
+  self.tail.fold(init=f(init, self.head), f)
 }
 
 ///|
@@ -484,35 +436,31 @@ pub fn[T] NonEmpty::reduce(
   self : NonEmpty[T],
   f : (T, T) -> T raise?,
 ) -> T raise? {
-  let mut acc = self.head
-  for value in self.tail {
-    acc = f(acc, value)
-  }
-  acc
+  self.tail.fold(init=self.head, f)
 }
 
 ///|
 /// Returns the minimum element according to `Compare`.
 pub fn[T : Compare] NonEmpty::minimum(self : NonEmpty[T]) -> T {
-  let mut best = self.head
-  for value in self.tail {
+  self.tail.fold(init=self.head, (best, value) => {
     if value < best {
-      best = value
+      value
+    } else {
+      best
     }
-  }
-  best
+  })
 }
 
 ///|
 /// Returns the maximum element according to `Compare`.
 pub fn[T : Compare] NonEmpty::maximum(self : NonEmpty[T]) -> T {
-  let mut best = self.head
-  for value in self.tail {
+  self.tail.fold(init=self.head, (best, value) => {
     if value > best {
-      best = value
+      value
+    } else {
+      best
     }
-  }
-  best
+  })
 }
 
 ///|
@@ -522,9 +470,7 @@ pub fn[T] NonEmpty::each(
   f : (T) -> Unit raise?,
 ) -> Unit raise? {
   f(self.head)
-  for value in self.tail {
-    f(value)
-  }
+  self.tail.each(f)
 }
 
 ///|
@@ -534,39 +480,18 @@ pub fn[T] NonEmpty::eachi(
   f : (Int32, T) -> Unit raise?,
 ) -> Unit raise? {
   f(0, self.head)
-  for index, value in self.tail {
-    f(index + 1, value)
-  }
+  self.tail.eachi((index, value) => f(index + 1, value))
 }
 
 ///|
 /// Returns an iterator over all elements from `head` through `tail`.
 pub fn[T] NonEmpty::iter(self : NonEmpty[T]) -> Iter[T] {
-  let mut index = 0
-  Iter::new(() => {
-    if index >= 1 + self.tail.length() {
-      None
-    } else {
-      let value = if index == 0 { self.head } else { self.tail[index - 1] }
-      index += 1
-      Some(value)
-    }
-  })
+  Iter::singleton(self.head).concat(self.tail.iter())
 }
 
 ///|
 /// Returns an indexed iterator yielding `(index, element)` pairs starting at
 /// `0` for `head`.
 pub fn[T] NonEmpty::iter2(self : NonEmpty[T]) -> Iter2[Int32, T] {
-  let mut index = 0
-  Iter2::new(() => {
-    if index >= 1 + self.tail.length() {
-      None
-    } else {
-      let current = index
-      let value = if current == 0 { self.head } else { self.tail[current - 1] }
-      index += 1
-      Some((current, value))
-    }
-  })
+  self.iter().iter2()
 }
