@@ -1,6 +1,6 @@
 # totto2727/x
 
-Focused MoonBit utility packages for heterogeneous collections, logical copying, validated filesystem paths, and JSON flattening.
+Focused MoonBit utility packages for heterogeneous collections, logical copying, non-empty sequences, validated filesystem paths, and JSON flattening.
 
 ## Usage
 
@@ -8,6 +8,7 @@ Choose the checked workflow that matches the utility task:
 
 - [`any_collection`](./src/any_collection/README.mbt.md#usage) reads values of different types from the same map through typed references.
 - [`copy`](./src/copy/README.mbt.md#usage) creates an independent mutable copy while leaving the original value unchanged.
+- [`nonempty`](./src/nonempty/README.mbt.md#usage) models a growable sequence guaranteed by construction to hold at least one element.
 - [`path`](./src/path/README.mbt.md#usage) resolves and normalizes an absolute and relative filesystem path.
 - [`json`](./src/json/README.mbt.md#usage) flattens a nested document and reconstructs the original structure.
 
@@ -15,6 +16,7 @@ Choose the checked workflow that matches the utility task:
 
 - `any_collection` provides mutable and persistent maps with the same typed reference API.
 - `copy` defines independent logical-copy behavior for built-in and downstream value types.
+- `nonempty` provides `NonEmpty[T]` with total head/tail operations, iteration, logical copying, and JSON codecs.
 - `path` separates normalized absolute and relative filesystem paths.
 - `json` flattens and reconstructs `Json` values with JSON Pointer or JavaScript paths.
 
@@ -36,12 +38,13 @@ moon add totto2727/x
 | --- | --- |
 | `any_collection` | `"totto2727/x/any_collection" @any_collection` |
 | `copy` | `"totto2727/x/copy" @x_copy` |
+| `nonempty` | `"totto2727/x/nonempty" @nonempty` |
 | `path` | `"totto2727/x/path" @x_path` |
 | `json` | `"totto2727/x/json" @x_json` |
 
 ## API
 
-Mooncakes provides the canonical API reference for [`any_collection`](https://mooncakes.io/docs/totto2727/x/any_collection), [`copy`](https://mooncakes.io/docs/totto2727/x/copy), [`path`](https://mooncakes.io/docs/totto2727/x/path), and [`json`](https://mooncakes.io/docs/totto2727/x/json).
+Mooncakes provides the canonical API reference for [`any_collection`](https://mooncakes.io/docs/totto2727/x/any_collection), [`copy`](https://mooncakes.io/docs/totto2727/x/copy), [`nonempty`](https://mooncakes.io/docs/totto2727/x/nonempty), [`path`](https://mooncakes.io/docs/totto2727/x/path), and [`json`](https://mooncakes.io/docs/totto2727/x/json).
 
 ## Migrate from 0.9
 
