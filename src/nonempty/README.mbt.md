@@ -1,6 +1,6 @@
 # totto2727/x/nonempty
 
-Provides `NonEmpty[T]`, a growable sequence guaranteed by construction to contain at least one element. See the [module README](../../README.mbt.md#setup) for consumer setup and package imports.
+Provides `NonEmpty[T]`, an immutable sequence guaranteed by construction to contain at least one element. See the [module README](../../README.mbt.md#setup) for consumer setup and package imports.
 
 ## Usage
 
@@ -22,8 +22,8 @@ test {
 
 ## Package behavior
 
-- Stores `head : T` alongside `tail : Array[T]` so an empty value cannot be constructed.
-- Keeps `pop` and `truncate` non-empty, while `filter` returns `Array[T]`.
+- Stores `head : T` alongside `tail : ReadOnlyArray[T]` so an empty value cannot be constructed and the container cannot be mutated in place.
+- Returns new `NonEmpty[T]` values from update operations such as `push`, `set`, `insert`, `append`, `concat`, `truncate`, `rev`, `dedup`, and `sort`, while `pop` returns `(NonEmpty[T], T)?` and `filter` returns `Array[T]`.
 - Implements `ToJson` and `@json.FromJson` as standard JSON arrays, rejecting empty arrays and non-arrays on decoding.
 - Implements `@copy.Copy`, `Eq`, `Compare`, `Hash`, `Debug`, `Show`, `iter`, and `iter2`.
 

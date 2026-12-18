@@ -8,7 +8,7 @@ Choose the checked workflow that matches the utility task:
 
 - [`any_collection`](./src/any_collection/README.mbt.md#usage) reads values of different types from the same map through typed references.
 - [`copy`](./src/copy/README.mbt.md#usage) creates an independent mutable copy while leaving the original value unchanged.
-- [`nonempty`](./src/nonempty/README.mbt.md#usage) models a growable sequence guaranteed by construction to hold at least one element.
+- [`nonempty`](./src/nonempty/README.mbt.md#usage) models an immutable sequence guaranteed by construction to hold at least one element.
 - [`path`](./src/path/README.mbt.md#usage) resolves and normalizes an absolute and relative filesystem path.
 - [`json`](./src/json/README.mbt.md#usage) flattens a nested document and reconstructs the original structure.
 

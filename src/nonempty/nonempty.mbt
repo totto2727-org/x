@@ -1,11 +1,12 @@
 ///|
-/// A growable sequence guaranteed by construction to contain at least one
+/// An immutable sequence guaranteed by construction to contain at least one
 /// element.
 ///
 /// The first element is stored in `head`, and zero or more subsequent elements
 /// are stored in `tail`. Because `head` is always present, operations such as
 /// `first`, `last`, `reduce`, `minimum`, and `maximum` always succeed without
-/// returning an `Option`.
+/// returning an `Option`. All update operations return a new `NonEmpty` value
+/// without mutating the receiver.
 ///
 /// JSON encoding uses a standard JSON array `[head, ...tail]`, and JSON
 /// decoding rejects non-array values and empty arrays.
@@ -21,9 +22,9 @@
 #derive(Debug, Eq, Compare, Hash)
 pub(all) struct NonEmpty[T] {
   /// The guaranteed first element of the sequence.
-  mut head : T
+  head : T
   /// Zero or more elements following `head`.
-  tail : Array[T]
+  tail : ReadOnlyArray[T]
 }
 
 ///|
@@ -81,7 +82,7 @@ pub impl[T : @json.FromJson] @json.FromJson for NonEmpty[T] with fn from_json(
         .mapi((index, item) => {
           @json.from_json(item, path=path.add_index(index + 1))
         })
-      { head, tail, }
+      { head, tail: ReadOnlyArray::from_array(tail[:]), }
     }
     Array([]) =>
       raise @json.JsonDecodeError(
@@ -96,20 +97,17 @@ pub impl[T : @json.FromJson] @json.FromJson for NonEmpty[T] with fn from_json(
 pub extend NonEmpty with @json.FromJson::{from_json}
 
 ///|
-/// Creates a non-empty sequence from a required `head` element and an optional
-/// `tail` view.
-///
-/// The `tail` view is copied into a fresh backing array so later mutations do
-/// not alias the caller's array.
+/// Creates an immutable non-empty sequence from a required `head` element and
+/// an optional `tail` view.
 pub fn[T] NonEmpty::NonEmpty(
   head : T,
   tail~ : ArrayView[T] = [],
 ) -> NonEmpty[T] {
-  { head, tail: tail.to_owned(), }
+  { head, tail: ReadOnlyArray::from_array(tail), }
 }
 
 ///|
-/// Creates a non-empty sequence containing a single element.
+/// Creates an immutable non-empty sequence containing a single element.
 pub fn[T] NonEmpty::singleton(head : T) -> NonEmpty[T] {
   { head, tail: [], }
 }
@@ -120,7 +118,7 @@ pub fn[T] NonEmpty::singleton(head : T) -> NonEmpty[T] {
 pub fn[T] NonEmpty::from_array(values : ArrayView[T]) -> NonEmpty[T]? {
   match values {
     [] => None
-    [head, .. rest] => Some({ head, tail: rest.to_owned(), })
+    [head, .. rest] => Some({ head, tail: ReadOnlyArray::from_array(rest), })
   }
 }
 
@@ -135,10 +133,14 @@ pub fn[T] NonEmpty::from_iter(iter : Iter[T]) -> NonEmpty[T]? {
 /// Converts the sequence into a newly allocated `Array` containing `head`
 /// followed by all elements of `tail`.
 pub fn[T] NonEmpty::to_array(self : NonEmpty[T]) -> Array[T] {
-  let result = Array(capacity=1 + self.tail.length())
-  result.push(self.head)
-  result.append(self.tail[:])
-  result
+  self.iter().collect()
+}
+
+///|
+/// Converts the sequence into a `ReadOnlyArray` containing `head` followed by
+/// all elements of `tail`.
+pub fn[T] NonEmpty::to_readonly_array(self : NonEmpty[T]) -> ReadOnlyArray[T] {
+  ReadOnlyArray::from_iter(self.iter())
 }
 
 ///|
@@ -188,15 +190,33 @@ pub fn[T] NonEmpty::at(self : NonEmpty[T], index : Int32) -> T {
 }
 
 ///|
-/// Replaces the element at `index` with `value`.
+/// Returns a new `NonEmpty` sequence with the element at `index` replaced by
+/// `value`.
 ///
 /// Aborts if `index` is negative or greater than or equal to `self.length()`.
-#alias("_[_]=_")
-pub fn[T] NonEmpty::set(self : NonEmpty[T], index : Int32, value : T) -> Unit {
+pub fn[T] NonEmpty::set(
+  self : NonEmpty[T],
+  index : Int32,
+  value : T,
+) -> NonEmpty[T] {
   if index == 0 {
-    self.head = value
-  } else if index > 0 {
-    self.tail[index - 1] = value
+    { head: value, tail: self.tail, }
+  } else if index > 0 && index < self.length() {
+    let target = index - 1
+    let tail = ReadOnlyArray::from_iter(
+      self.tail
+      .iter2()
+      .iter()
+      .map(entry => {
+        let (i, item) = entry
+        if i == target {
+          value
+        } else {
+          item
+        }
+      }),
+    )
+    { head: self.head, tail, }
   } else {
     abort("NonEmpty index out of bounds: \{index}")
   }
@@ -209,16 +229,16 @@ pub fn[T] NonEmpty::split_first(self : NonEmpty[T]) -> (T, ArrayView[T]) {
 }
 
 ///|
-/// Splits the sequence into a newly allocated array of leading elements and the
-/// final element.
-pub fn[T] NonEmpty::split_last(self : NonEmpty[T]) -> (Array[T], T) {
+/// Splits the sequence into a `ReadOnlyArray` of leading elements and the final
+/// element.
+pub fn[T] NonEmpty::split_last(self : NonEmpty[T]) -> (ReadOnlyArray[T], T) {
   if self.tail.is_empty() {
     ([], self.head)
   } else {
     let last_index = self.tail.length() - 1
-    let init = Array(capacity=1 + last_index)
-    init.push(self.head)
-    init.append(self.tail[:last_index])
+    let init = ReadOnlyArray::from_iter(
+      Iter::singleton(self.head).concat(self.tail[:last_index].iter()),
+    )
     (init, self.tail[last_index])
   }
 }
@@ -230,74 +250,102 @@ pub fn[T : Eq] NonEmpty::contains(self : NonEmpty[T], value : T) -> Bool {
 }
 
 ///|
-/// Appends `value` to the end of the sequence.
-pub fn[T] NonEmpty::push(self : NonEmpty[T], value : T) -> Unit {
-  self.tail.push(value)
+/// Returns a new `NonEmpty` sequence with `value` appended to the end.
+pub fn[T] NonEmpty::push(self : NonEmpty[T], value : T) -> NonEmpty[T] {
+  {
+    head: self.head,
+    tail: ReadOnlyArray::from_iter(
+      self.tail.iter().concat(Iter::singleton(value)),
+    ),
+  }
 }
 
 ///|
-/// Removes and returns the last element from `tail`, or returns `None` when
+/// Removes the last element and returns `(remaining, popped)`, or `None` when
 /// only `head` remains.
-pub fn[T] NonEmpty::pop(self : NonEmpty[T]) -> T? {
-  self.tail.pop()
+pub fn[T] NonEmpty::pop(self : NonEmpty[T]) -> (NonEmpty[T], T)? {
+  if self.tail.is_empty() {
+    None
+  } else {
+    let last_index = self.tail.length() - 1
+    let remaining : NonEmpty[T] = {
+      head: self.head,
+      tail: ReadOnlyArray::from_array(self.tail[:last_index]),
+    }
+    Some((remaining, self.tail[last_index]))
+  }
 }
 
 ///|
-/// Inserts `value` at `index`, shifting subsequent elements to the right.
+/// Returns a new `NonEmpty` sequence with `value` inserted at `index`.
 ///
 /// Aborts if `index` is negative or greater than `self.length()`.
 pub fn[T] NonEmpty::insert(
   self : NonEmpty[T],
   index : Int32,
   value : T,
-) -> Unit {
+) -> NonEmpty[T] {
   if index == 0 {
-    let old_head = self.head
-    self.head = value
-    self.tail.insert(0, old_head)
-  } else if index > 0 {
-    self.tail.insert(index - 1, value)
+    {
+      head: value,
+      tail: ReadOnlyArray::from_iter(
+        Iter::singleton(self.head).concat(self.tail.iter()),
+      ),
+    }
+  } else if index > 0 && index <= self.length() {
+    let split = index - 1
+    let tail = ReadOnlyArray::from_iter(
+      self.tail[:split]
+      .iter()
+      .concat(Iter::singleton(value))
+      .concat(self.tail[split:].iter()),
+    )
+    { head: self.head, tail, }
   } else {
     abort("NonEmpty index out of bounds: \{index}")
   }
 }
 
 ///|
-/// Appends all elements from `other` to the end of the sequence.
-pub fn[T] NonEmpty::append(self : NonEmpty[T], other : ArrayView[T]) -> Unit {
-  self.tail.append(other)
-}
-
-///|
-/// Appends all elements from another `NonEmpty` sequence to the end of `self`.
-pub fn[T] NonEmpty::append_nonempty(
+/// Returns a new `NonEmpty` sequence with all elements from `other` appended.
+pub fn[T] NonEmpty::append(
   self : NonEmpty[T],
-  other : NonEmpty[T],
-) -> Unit {
-  self.tail.push(other.head)
-  self.tail.append(other.tail[:])
-}
-
-///|
-/// Truncates the sequence to at most `length` elements while preserving `head`.
-///
-/// Values of `length <= 1` clear `tail` and leave only `head`.
-pub fn[T] NonEmpty::truncate(self : NonEmpty[T], length : Int32) -> Unit {
-  if length <= 1 {
-    self.tail.clear()
-  } else {
-    self.tail.truncate(length - 1)
+  other : ArrayView[T],
+) -> NonEmpty[T] {
+  {
+    head: self.head,
+    tail: ReadOnlyArray::from_iter(self.tail.iter().concat(other.iter())),
   }
 }
 
 ///|
-/// Reverses the elements of the sequence in place.
-pub fn[T] NonEmpty::reverse(self : NonEmpty[T]) -> Unit {
-  if !self.tail.is_empty() {
-    let old_head = self.head
-    self.tail.rev_in_place()
-    self.head = self.tail.remove(0)
-    self.tail.push(old_head)
+/// Returns a new `NonEmpty` sequence containing all elements of `self` followed
+/// by all elements of `other`.
+pub fn[T] NonEmpty::concat(
+  self : NonEmpty[T],
+  other : NonEmpty[T],
+) -> NonEmpty[T] {
+  {
+    head: self.head,
+    tail: ReadOnlyArray::from_iter(self.tail.iter().concat(other.iter())),
+  }
+}
+
+///|
+/// Returns a new `NonEmpty` sequence truncated to at most `length` elements
+/// while preserving `head`.
+///
+/// Values of `length <= 1` return a singleton containing only `head`.
+pub fn[T] NonEmpty::truncate(self : NonEmpty[T], length : Int32) -> NonEmpty[T] {
+  if length <= 1 {
+    { head: self.head, tail: [], }
+  } else {
+    let keep = length - 1
+    if keep >= self.tail.length() {
+      self
+    } else {
+      { head: self.head, tail: ReadOnlyArray::from_array(self.tail[:keep]), }
+    }
   }
 }
 
@@ -305,20 +353,23 @@ pub fn[T] NonEmpty::reverse(self : NonEmpty[T]) -> Unit {
 /// Returns a new `NonEmpty` sequence with the elements in reverse order.
 pub fn[T] NonEmpty::rev(self : NonEmpty[T]) -> NonEmpty[T] {
   match self.tail.rev() {
-    [] => { head: self.head, tail: [], }
-    [new_head, .. rest] => {
-      let new_tail = rest.to_owned()
-      new_tail.push(self.head)
-      { head: new_head, tail: new_tail, }
-    }
+    [] => self
+    [new_head, .. rest] =>
+      {
+        head: new_head,
+        tail: ReadOnlyArray::from_iter(
+          rest.iter().concat(Iter::singleton(self.head)),
+        ),
+      }
   }
 }
 
 ///|
-/// Removes consecutive duplicate elements in place while preserving `head`.
-pub fn[T : Eq] NonEmpty::dedup(self : NonEmpty[T]) -> Unit {
+/// Returns a new `NonEmpty` sequence with consecutive duplicate elements
+/// removed while preserving `head`.
+pub fn[T : Eq] NonEmpty::dedup(self : NonEmpty[T]) -> NonEmpty[T] {
   if self.tail.is_empty() {
-    return
+    return self
   }
   let (kept, _) = self.tail.fold(init=([], self.head), (state, value) => {
     let (acc, previous) = state
@@ -329,34 +380,32 @@ pub fn[T : Eq] NonEmpty::dedup(self : NonEmpty[T]) -> Unit {
       (acc, previous)
     }
   })
-  self.tail.clear()
-  self.tail.append(kept[:])
+  { head: self.head, tail: ReadOnlyArray::from_array(kept[:]), }
 }
 
 ///|
-/// Sorts the sequence in ascending order in place.
-pub fn[T : Compare] NonEmpty::sort(self : NonEmpty[T]) -> Unit {
+/// Returns a new `NonEmpty` sequence sorted in ascending order.
+pub fn[T : Compare] NonEmpty::sort(self : NonEmpty[T]) -> NonEmpty[T] {
   if self.tail.is_empty() {
-    return
+    return self
   }
   let all = self.to_array()
   all.sort()
-  self.head = all[0]
-  self.tail.clear()
-  self.tail.append(all[1:])
+  { head: all[0], tail: ReadOnlyArray::from_array(all[1:]), }
 }
 
 ///|
-/// Sorts the sequence in place using `cmp`.
-pub fn[T] NonEmpty::sort_by(self : NonEmpty[T], cmp : (T, T) -> Int32) -> Unit {
+/// Returns a new `NonEmpty` sequence sorted using `cmp`.
+pub fn[T] NonEmpty::sort_by(
+  self : NonEmpty[T],
+  cmp : (T, T) -> Int32,
+) -> NonEmpty[T] {
   if self.tail.is_empty() {
-    return
+    return self
   }
   let all = self.to_array()
   all.sort_by(cmp)
-  self.head = all[0]
-  self.tail.clear()
-  self.tail.append(all[1:])
+  { head: all[0], tail: ReadOnlyArray::from_array(all[1:]), }
 }
 
 ///|
@@ -365,7 +414,9 @@ pub fn[T, U] NonEmpty::map(
   self : NonEmpty[T],
   f : (T) -> U raise?,
 ) -> NonEmpty[U] raise? {
-  { head: f(self.head), tail: self.tail.map(f), }
+  let head = f(self.head)
+  let mapped_tail = self.tail[:].to_owned().map(f)
+  { head, tail: ReadOnlyArray::from_array(mapped_tail[:]), }
 }
 
 ///|
@@ -376,12 +427,10 @@ pub fn[T, U] NonEmpty::flat_map(
   f : (T) -> NonEmpty[U] raise?,
 ) -> NonEmpty[U] raise? {
   let first = f(self.head)
-  let tail = first.tail.copy()
-  self.tail.each(value => {
-    let next = f(value)
-    tail.push(next.head)
-    tail.append(next.tail[:])
-  })
+  let mapped_tail = self.tail[:].to_owned().map(f)
+  let tail = ReadOnlyArray::from_iter(
+    first.tail.iter().concat(mapped_tail.iter().flat_map(item => item.iter())),
+  )
   { head: first.head, tail, }
 }
 
@@ -391,21 +440,10 @@ pub fn[T, U] NonEmpty::zip(
   self : NonEmpty[T],
   other : NonEmpty[U],
 ) -> NonEmpty[(T, U)] {
-  { head: (self.head, other.head), tail: self.tail.zip(other.tail), }
-}
-
-///|
-/// Returns a new `NonEmpty` sequence containing all elements of `self` followed
-/// by all elements of `other`.
-pub fn[T] NonEmpty::concat(
-  self : NonEmpty[T],
-  other : NonEmpty[T],
-) -> NonEmpty[T] {
-  let tail = Array(capacity=self.tail.length() + 1 + other.tail.length())
-  tail.append(self.tail[:])
-  tail.push(other.head)
-  tail.append(other.tail[:])
-  { head: self.head, tail, }
+  {
+    head: (self.head, other.head),
+    tail: ReadOnlyArray::from_iter(self.tail.iter().zip(other.tail.iter())),
+  }
 }
 
 ///|

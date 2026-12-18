@@ -5,6 +5,7 @@ test "NonEmpty constructors and conversions" {
   assert_eq(single.first(), 10)
   assert_eq(single.last(), 10)
   assert_eq(single.to_array(), [10])
+  assert_eq(single.to_readonly_array(), [10])
 
   let source = [2, 3]
   let from_ctor = @nonempty.NonEmpty(1, tail=source[:])
@@ -40,15 +41,15 @@ test "NonEmpty indexing, get, set, and splitting" {
   assert_eq(ne[0], "a")
   assert_eq(ne[2], "c")
 
-  ne[0] = "A"
-  ne[2] = "C"
-  assert_eq(ne.to_array(), ["A", "b", "C"])
+  let updated = ne.set(0, "A").set(2, "C")
+  assert_eq(ne.to_array(), ["a", "b", "c"])
+  assert_eq(updated.to_array(), ["A", "b", "C"])
 
-  let (first, rest) = ne.split_first()
+  let (first, rest) = updated.split_first()
   assert_eq(first, "A")
   assert_eq(rest.to_owned(), ["b", "C"])
 
-  let (init, last) = ne.split_last()
+  let (init, last) = updated.split_last()
   assert_eq(init, ["A", "b"])
   assert_eq(last, "C")
 
@@ -56,64 +57,59 @@ test "NonEmpty indexing, get, set, and splitting" {
   let (single_init, single_last) = single.split_last()
   assert_eq(single_init, [])
   assert_eq(single_last, "only")
-  assert_eq(ne.contains("b"), true)
-  assert_eq(ne.contains("z"), false)
+  assert_eq(updated.contains("b"), true)
+  assert_eq(updated.contains("z"), false)
 }
 
 ///|
-test "NonEmpty mutations preserve non-emptiness" {
-  let ne = @nonempty.NonEmpty(1)
-  assert_eq(ne.pop(), None)
-  assert_eq(ne.to_array(), [1])
+test "NonEmpty immutable updates preserve non-emptiness and original values" {
+  let base = @nonempty.NonEmpty(1)
+  assert_eq(base.pop(), None)
+  assert_eq(base.to_array(), [1])
 
-  ne.push(2)
-  ne.push(3)
-  assert_eq(ne.pop(), Some(3))
-  assert_eq(ne.to_array(), [1, 2])
+  let pushed = base.push(2).push(3)
+  assert_eq(base.to_array(), [1])
+  assert_eq(pushed.to_array(), [1, 2, 3])
+  assert_eq(pushed.pop(), Some((@nonempty.NonEmpty(1, tail=[2][:]), 3)))
 
-  ne.insert(0, 0)
-  ne.insert(2, 15)
-  ne.insert(4, 20)
-  assert_eq(ne.to_array(), [0, 1, 15, 2, 20])
+  let inserted = @nonempty.NonEmpty(1, tail=[2][:])
+    .insert(0, 0)
+    .insert(2, 15)
+    .insert(4, 20)
+  assert_eq(inserted.to_array(), [0, 1, 15, 2, 20])
 
-  ne.append([30, 40][:])
-  ne.append_nonempty(@nonempty.NonEmpty(50, tail=[60][:]))
-  assert_eq(ne.to_array(), [0, 1, 15, 2, 20, 30, 40, 50, 60])
+  let combined = inserted
+    .append([30, 40][:])
+    .concat(@nonempty.NonEmpty(50, tail=[60][:]))
+  assert_eq(combined.to_array(), [0, 1, 15, 2, 20, 30, 40, 50, 60])
 
-  ne.truncate(4)
-  assert_eq(ne.to_array(), [0, 1, 15, 2])
-
-  ne.truncate(0)
-  assert_eq(ne.to_array(), [0])
+  assert_eq(combined.truncate(4).to_array(), [0, 1, 15, 2])
+  assert_eq(combined.truncate(100), combined)
+  assert_eq(combined.truncate(0).to_array(), [0])
 }
 
 ///|
-test "NonEmpty reverse, rev, dedup, and sort" {
+test "NonEmpty rev, dedup, and sort" {
   let ne = @nonempty.NonEmpty(1, tail=[2, 3, 4][:])
   assert_eq(ne.rev().to_array(), [4, 3, 2, 1])
   assert_eq(ne.to_array(), [1, 2, 3, 4])
 
-  ne.reverse()
-  assert_eq(ne.to_array(), [4, 3, 2, 1])
-
   let pair = @nonempty.NonEmpty(1, tail=[2][:])
-  pair.reverse()
-  assert_eq(pair.to_array(), [2, 1])
+  assert_eq(pair.rev().to_array(), [2, 1])
 
   let single = @nonempty.NonEmpty(9)
-  single.reverse()
-  assert_eq(single.to_array(), [9])
   assert_eq(single.rev().to_array(), [9])
 
   let dup = @nonempty.NonEmpty(1, tail=[1, 2, 2, 2, 3, 1, 1][:])
-  dup.dedup()
-  assert_eq(dup.to_array(), [1, 2, 3, 1])
+  assert_eq(dup.dedup().to_array(), [1, 2, 3, 1])
+  assert_eq(dup.to_array(), [1, 1, 2, 2, 2, 3, 1, 1])
 
   let unsorted = @nonempty.NonEmpty(3, tail=[1, 4, 1, 5, 9, 2][:])
-  unsorted.sort()
-  assert_eq(unsorted.to_array(), [1, 1, 2, 3, 4, 5, 9])
-  unsorted.sort_by((a, b) => b.compare(a))
-  assert_eq(unsorted.to_array(), [9, 5, 4, 3, 2, 1, 1])
+  assert_eq(unsorted.sort().to_array(), [1, 1, 2, 3, 4, 5, 9])
+  assert_eq(unsorted.sort_by((a, b) => b.compare(a)).to_array(), [
+    9, 5, 4, 3, 2, 1, 1,
+  ])
+  assert_eq(unsorted.to_array(), [3, 1, 4, 1, 5, 9, 2])
 }
 
 ///|
@@ -137,17 +133,8 @@ test "NonEmpty functional operations and iteration" {
   assert_eq(ne.minimum(), 1)
   assert_eq(ne.maximum(), 5)
 
-  let iterated : Array[Int32] = []
-  for value in ne {
-    iterated.push(value)
-  }
-  assert_eq(iterated, [2, 5, 1, 4])
-
-  let indexed : Array[(Int32, Int32)] = []
-  for index, value in ne {
-    indexed.push((index, value))
-  }
-  assert_eq(indexed, [(0, 2), (1, 5), (2, 1), (3, 4)])
+  assert_eq(ne.iter().collect(), [2, 5, 1, 4])
+  assert_eq(ne.iter2().iter().collect(), [(0, 2), (1, 5), (2, 1), (3, 4)])
 
   let each_out : Array[Int32] = []
   ne.each(value => each_out.push(value))

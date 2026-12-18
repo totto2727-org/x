@@ -43,7 +43,7 @@ README.md            Relative symlink to README.mbt.md
 ### Package boundaries
 
 - `copy` is independent of the serialization and path packages and defines explicit logical-copy behavior.
-- `nonempty` models sequences with a required `head` and growable `tail`, plus JSON codecs and logical copying.
+- `nonempty` models immutable sequences with a required `head` and `ReadOnlyArray` `tail`, plus JSON codecs and logical copying.
 - `path` wraps `moonbitlang/core/path.Path`, normalizes at construction, and preserves absolute or relative form through typed operations.
 - `json` owns path parsing plus bounded flattening and reconstruction over core `Json` values.
 
