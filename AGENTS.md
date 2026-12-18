@@ -7,6 +7,7 @@
 src/any_collection/  Typed heterogeneous maps, references, tests, and a package README
 src/copy/            Independent logical-copy trait, tests, and package README
 src/json/            JSON flattening, reconstruction, path formats, and package README
+src/nonempty/        Non-empty sequence value type, JSON codecs, tests, and package README
 src/path/            Validated absolute and relative path values and package README
 flake.nix            Nix development shell for MoonBit
 moon.mod             Module metadata and dependencies
@@ -42,6 +43,7 @@ README.md            Relative symlink to README.mbt.md
 ### Package boundaries
 
 - `copy` is independent of the serialization and path packages and defines explicit logical-copy behavior.
+- `nonempty` models immutable sequences with a required `head` and `ReadOnlyArray` `tail`, plus JSON codecs and logical copying.
 - `path` wraps `moonbitlang/core/path.Path`, normalizes at construction, and preserves absolute or relative form through typed operations.
 - `json` owns path parsing plus bounded flattening and reconstruction over core `Json` values.
 
